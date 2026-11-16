@@ -3,6 +3,7 @@ import json
 import math
 
 DURATION_PRESETS = (1, 5, 10, 15, 30, 60, 99)
+BOILER_MODELS = frozenset(("LL1GBQ24-E10", "LL1GBQ24-E10M"))
 
 
 def extract_output_data(device_data: dict) -> dict:
@@ -73,10 +74,10 @@ def temperature_command(output: dict, value: float) -> tuple[str, dict]:
 
 
 def is_e10(device_data: dict) -> bool:
-    """Only enable the boiler protocol for the model whose status was captured."""
+    """Enable the boiler protocol for the verified category 24 models."""
     category = device_data.get("deviceCategory") or device_data.get("productMajorClassCode")
     model = device_data.get("productModel") or extract_output_data(device_data).get("deviceModel")
-    return str(category) == "24" and model == "LL1GBQ24-E10"
+    return str(category) == "24" and model in BOILER_MODELS
 
 
 def boiler_temperature_limits(output: dict, heating: bool = False) -> tuple[int, int]:

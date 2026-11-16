@@ -61,6 +61,25 @@ class E10Tests(unittest.IsolatedAsyncioTestCase):
         api._post_json = AsyncMock(return_value={'status': 200, 'info': {'devInfoItemInfoList': [device]}})
         self.assertEqual(len(await api.async_get_devices()), 1)
 
+    async def test_e10m_model_is_discovered_and_uses_reported_model_for_commands(self):
+        device = status(productModel='LL1GBQ24-E10M')
+        device['appDeviceStatusInfoEntity']['statusInfo']['events'][0]['outputData']['deviceModel'] = 'LL1GBQ24-E10M'
+        api = AOSmithAPI('fake-token', 'fake-user', 'fake-family')
+        api._post_json = AsyncMock(return_value={
+            'status': 200,
+            'info': {'devInfoItemInfoList': [device]},
+        })
+        self.assertEqual([d['productModel'] for d in await api.async_get_devices()], ['LL1GBQ24-E10M'])
+
+        c = self.coordinator(device)
+        c.api.async_get_device_status.side_effect = [device, status(productModel='LL1GBQ24-E10M', waterTEMP=44)]
+        c.api.async_send_command = AsyncMock()
+        with patch('custom_components.ailink_aosmith.asyncio.sleep', AsyncMock()):
+            await c.async_command('test-e10', 'boiler_water_temperature', {'temperature': 44}, {'waterTEMP': 44})
+        c.api.async_send_command.assert_awaited_once_with(
+            'test-e10', 'SetTemperature', {'CommandValue': '44', 'CommandType': '0'},
+            device_type='LL1GBQ24-E10M', product_type='24')
+
     async def test_independent_water_and_heating_entities(self):
         c, entities = await self.entities(climate)
         self.assertEqual(len(entities), 1)
