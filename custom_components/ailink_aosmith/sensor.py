@@ -106,8 +106,12 @@ class AOSmithSensor(AOSmithEntity, SensorEntity):
         self._attr_native_unit_of_measurement = unit
         self._value_map = cfg.get("value_map", None)
         self._group = cfg.get("group", "default")
-        self._attr_entity_registry_enabled_default = cfg.get("enabled", True)
-        if cfg.get("diagnostic"):
+        # Translation files are also parsed by Home Assistant itself, which
+        # requires every value to be a string; keep the flags stringly typed.
+        self._attr_entity_registry_enabled_default = (
+            str(cfg.get("enabled", "true")).strip().lower() != "false"
+        )
+        if str(cfg.get("diagnostic", "")).strip().lower() == "true":
             self._attr_entity_category = EntityCategory.DIAGNOSTIC
         if self._value_map and unit is None:
             self._attr_device_class = SensorDeviceClass.ENUM

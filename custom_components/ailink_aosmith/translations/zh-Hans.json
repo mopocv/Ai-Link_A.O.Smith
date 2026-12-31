@@ -124,22 +124,22 @@
         "group": "mode",
         "unit": "",
         "icon": "mdi:cog",
-        "enabled": false
+        "enabled": "false"
       },
       "errorCode": {
         "name": "错误代码",
         "group": "fault",
         "unit": "",
         "icon": "mdi:alert",
-        "diagnostic": true
+        "diagnostic": "true"
       },
       "protectLevel": {
         "name": "保护等级",
         "group": "fault",
         "unit": "",
         "icon": "mdi:shield-alert",
-        "diagnostic": true,
-        "enabled": false
+        "diagnostic": "true",
+        "enabled": "false"
       }
     },
     "sensor": {
