@@ -113,25 +113,33 @@
         "name": "Heating status",
         "group": "mode",
         "unit": "",
-        "icon": "mdi:fire"
+        "icon": "mdi:fire",
+        "value_map": {
+          "1": "Heating",
+          "0": "Idle"
+        }
       },
       "workModel": {
         "name": "Work mode",
         "group": "mode",
         "unit": "",
-        "icon": "mdi:cog"
+        "icon": "mdi:cog",
+        "enabled": false
       },
       "errorCode": {
         "name": "Error code",
         "group": "fault",
         "unit": "",
-        "icon": "mdi:alert"
+        "icon": "mdi:alert",
+        "diagnostic": true
       },
       "protectLevel": {
         "name": "Protection level",
         "group": "fault",
         "unit": "",
-        "icon": "mdi:shield-alert"
+        "icon": "mdi:shield-alert",
+        "diagnostic": true,
+        "enabled": false
       }
     },
     "sensor": {

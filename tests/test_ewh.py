@@ -12,6 +12,7 @@ from custom_components.ailink_aosmith import climate, water_heater, switch, fan,
 from custom_components.ailink_aosmith.const import DOMAIN
 from custom_components.ailink_aosmith.protocol import extract_output_data, is_ewh, ewh_command
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.entity import EntityCategory
 
 
 def status(**values):
@@ -396,7 +397,7 @@ class EWHTests(unittest.IsolatedAsyncioTestCase):
         values = {e._sensor_key: e.native_value for e in entities}
         self.assertEqual(values["realTemp"], 45)
         self.assertEqual(values["heatingTemp"], 55)
-        self.assertEqual(values["heatStatus"], 0)
+        self.assertEqual(values["heatStatus"], "未加热")
         self.assertEqual(values["workModel"], 0)
         self.assertEqual(values["errorCode"], 0)
         self.assertEqual(values["protectLevel"], "P1")
@@ -405,6 +406,13 @@ class EWHTests(unittest.IsolatedAsyncioTestCase):
         names = {e._sensor_key: e.name for e in entities}
         self.assertEqual(names["realTemp"], "当前水温")
         self.assertEqual(names["heatingTemp"], "设定温度")
+        by_key = {e._sensor_key: e for e in entities}
+        self.assertTrue(by_key["heatingTemp"].entity_registry_enabled_default)
+        self.assertFalse(by_key["workModel"].entity_registry_enabled_default)
+        self.assertFalse(by_key["protectLevel"].entity_registry_enabled_default)
+        self.assertEqual(by_key["errorCode"].entity_category, EntityCategory.DIAGNOSTIC)
+        self.assertEqual(by_key["protectLevel"].entity_category, EntityCategory.DIAGNOSTIC)
+        self.assertEqual(values["heatStatus"], "未加热")
 
     async def test_mixed_household_keeps_separate_mappings_and_raw_ids(self):
         cfg = translations("en")

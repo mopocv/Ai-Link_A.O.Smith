@@ -6,6 +6,7 @@ import logging
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorStateClass
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.entity import EntityCategory
 
 from .const import (
     CONF_ENABLE_RAW_SENSORS,
@@ -105,6 +106,9 @@ class AOSmithSensor(AOSmithEntity, SensorEntity):
         self._attr_native_unit_of_measurement = unit
         self._value_map = cfg.get("value_map", None)
         self._group = cfg.get("group", "default")
+        self._attr_entity_registry_enabled_default = cfg.get("enabled", True)
+        if cfg.get("diagnostic"):
+            self._attr_entity_category = EntityCategory.DIAGNOSTIC
         if self._value_map and unit is None:
             self._attr_device_class = SensorDeviceClass.ENUM
             self._attr_options = list(dict.fromkeys(self._value_map.values()))

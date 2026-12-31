@@ -113,25 +113,33 @@
         "name": "加热状态",
         "group": "mode",
         "unit": "",
-        "icon": "mdi:fire"
+        "icon": "mdi:fire",
+        "value_map": {
+          "1": "加热中",
+          "0": "未加热"
+        }
       },
       "workModel": {
         "name": "工作模式",
         "group": "mode",
         "unit": "",
-        "icon": "mdi:cog"
+        "icon": "mdi:cog",
+        "enabled": false
       },
       "errorCode": {
         "name": "错误代码",
         "group": "fault",
         "unit": "",
-        "icon": "mdi:alert"
+        "icon": "mdi:alert",
+        "diagnostic": true
       },
       "protectLevel": {
         "name": "保护等级",
         "group": "fault",
         "unit": "",
-        "icon": "mdi:shield-alert"
+        "icon": "mdi:shield-alert",
+        "diagnostic": true,
+        "enabled": false
       }
     },
     "sensor": {
