@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict
 
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorStateClass
 from homeassistant.config_entries import ConfigEntry
@@ -14,9 +13,9 @@ from .const import (
     DEVICE_CATEGORY_WATER_HEATER,
     DOMAIN,
 )
-from .entity import AOSmithEntity, extract_output_data
+from .entity import AOSmithEntity
+from .protocol import extract_output_data, is_e10, is_ewh, numeric
 from .translations import async_load_translation
-from .protocol import numeric, is_e10
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -42,31 +41,7 @@ async def async_setup_entry(
 
     entity_sensors = cfg.get("entity", {}).get("sensor", {}) or {}
     boiler_sensors = cfg.get("entity", {}).get("boiler_sensor", {}) or {}
-    sensor_mapping: Dict[str, Dict[str, Any]] = {}
-
-    for key, info in {**boiler_sensors, **entity_sensors}.items():
-        if isinstance(info, dict):
-            name = info.get("name") or key
-            group = info.get("group", "default")
-            value_map = info.get("value_map", {})
-            unit = info.get("unit")
-            icon = info.get("icon")
-        else:
-            name = info
-            group = "default"
-            value_map = {}
-            unit = None
-            icon = None
-        if not unit or (isinstance(unit, str) and unit.strip() == ""):
-            unit = None
-
-        sensor_mapping[key] = {
-            "name": name,
-            "unit": unit,
-            "icon": icon,
-            "group": group,
-            "value_map": value_map,
-        }
+    ewh_sensors = cfg.get("entity", {}).get("ewh_sensor", {}) or {}
 
     entities = []
     enable_raw_sensors = config_entry.options.get(
@@ -76,31 +51,36 @@ async def async_setup_entry(
 
     for device_id, device_data in coordinator.data.items():
         boiler = is_e10(device_data)
-        if str(device_data.get("deviceCategory", "")) != DEVICE_CATEGORY_WATER_HEATER and not boiler:
+        gas = str(device_data.get("deviceCategory")) == DEVICE_CATEGORY_WATER_HEATER
+        if boiler:
+            mapped_sensors = boiler_sensors
+        elif is_ewh(device_data):
+            mapped_sensors = ewh_sensors
+        elif gas:
+            mapped_sensors = entity_sensors
+        else:
             continue
-        # Create mapped sensors
+        # The same key (e.g. errorCode or waterFlow) can have different metadata.
         output = extract_output_data(device_data)
-        for sensor_key in boiler_sensors if boiler else entity_sensors:
+        for sensor_key in mapped_sensors:
             if sensor_key in MERGED_SENSOR_KEYS:
                 continue
             if boiler and sensor_key not in output:
                 continue
-            entities.append(AOSmithSensor(coordinator, device_id, sensor_key, sensor_mapping))
+            entities.append(AOSmithSensor(coordinator, device_id, sensor_key, mapped_sensors))
 
         # Keep legacy raw counters/history separate from normalized statistics.
         # The verified JSQ31-VJS energy protocol reports tenths of a cubic metre.
-        if device_data.get("productModel") == "JSQ31-VJS":
+        if gas and device_data.get("productModel") == "JSQ31-VJS":
             for key, name in (("totalGasNum", "史密斯累计燃气"),
                               ("cruisingTotalGasNum", "史密斯零冷水累计燃气")):
                 entities.append(AOSmithGasSensor(coordinator, device_id, key, name))
 
         # Create raw sensors for extra keys not in mapping
         if enable_raw_sensors:
-            output = extract_output_data(device_data)
-            if isinstance(output, dict):
-                for key in output.keys():
-                    if key not in (boiler_sensors if boiler else entity_sensors):
-                        entities.append(AOSmithRawSensor(coordinator, device_id, key))
+            for key in output:
+                if key not in mapped_sensors:
+                    entities.append(AOSmithRawSensor(coordinator, device_id, key))
 
     _LOGGER.info("Setting up %d sensors for %s", len(entities), config_entry.entry_id)
     async_add_entities(entities, True)
@@ -113,8 +93,10 @@ class AOSmithSensor(AOSmithEntity, SensorEntity):
         super().__init__(coordinator, device_id)
         self._sensor_key = sensor_key
         cfg = mapping.get(sensor_key, {})
+        if not isinstance(cfg, dict):
+            cfg = {"name": cfg}
 
-        self._attr_name = cfg.get("name", sensor_key)
+        self._attr_name = cfg.get("name") or sensor_key
         self._attr_icon = cfg.get("icon")
         self._attr_unique_id = f"ailink_aosmith_{device_id}_{sensor_key}"
         unit = cfg.get("unit")
@@ -147,6 +129,8 @@ class AOSmithSensor(AOSmithEntity, SensorEntity):
             return None
         if self._value_map:
             return self._value_map.get(str(value))
+        if self._sensor_key in ("realTemp", "heatingTemp"):
+            return numeric(output, self._sensor_key)
         if isinstance(value, str):
             val = value.strip()
             if val == "":

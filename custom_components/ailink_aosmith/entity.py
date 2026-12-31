@@ -1,14 +1,12 @@
 """Base entity for A.O. Smith integration with dynamic mapping and multi-language support."""
-import json
 import logging
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN, BRAND
+from .protocol import extract_output_data, extract_profile
 
 _LOGGER = logging.getLogger(__name__)
 
-
-from .protocol import extract_output_data
 
 class AOSmithEntity(CoordinatorEntity):
     """Base class for A.O. Smith entities."""
@@ -40,7 +38,7 @@ class AOSmithEntity(CoordinatorEntity):
     @property
     def device_info(self):
         """Return device information for HomeKit compatibility."""
-        device_model = self.device_data.get("productModel", "Unknown Model")
+        device_model = self.device_data.get("productModel") or "Unknown Model"
         product_name = self.device_data.get("productName", "A.O. Smith Device")
 
         if device_model == "Unknown Model":
@@ -66,7 +64,7 @@ class AOSmithEntity(CoordinatorEntity):
         if status_model:
             return status_model
 
-        product_name = self.device_data.get("productName", "")
+        product_name = self.device_data.get("productName") or ""
         if "燃气热水器" in product_name:
             return "燃气热水器"
 
@@ -77,46 +75,24 @@ class AOSmithEntity(CoordinatorEntity):
         return "Unknown Model"
 
     def _get_model_from_status(self):
-        """Extract model from status info."""
-        status_info = self._get_status_info()
-        if not status_info:
-            return None
-        try:
-            data = json.loads(status_info) if isinstance(status_info, str) else status_info
-            profile = data.get("profile", {})
-            return profile.get("deviceType") or profile.get("deviceModel")
-        except (json.JSONDecodeError, KeyError, TypeError) as e:
-            _LOGGER.debug("Error parsing status info for model: %s", e)
-            return None
+        """Extract model from the same report as the entity state."""
+        profile = extract_profile(self.device_data)
+        return (
+            profile.get("deviceType")
+            or profile.get("deviceModel")
+            or self._get_output_data().get("deviceModel")
+        )
 
     def _get_firmware_version(self):
         """Extract firmware version from device data."""
-        status_info = self._get_status_info()
-        if not status_info:
+        firmware_list = extract_profile(self.device_data).get("deviceFirmware")
+        if not isinstance(firmware_list, list):
             return None
-        try:
-            data = json.loads(status_info) if isinstance(status_info, str) else status_info
-            profile = data.get("profile", {})
-            firmware_list = profile.get("deviceFirmware", [])
-            for firmware in firmware_list:
-                if firmware.get("type") == "3":
-                    return firmware.get("version")
-            if firmware_list:
-                return firmware_list[0].get("version")
-            return None
-        except (json.JSONDecodeError, KeyError, TypeError) as e:
-            _LOGGER.debug("Error parsing firmware version: %s", e)
-            return None
-
-    def _get_status_info(self):
-        """Return status info from known device data locations."""
-        status_info = self.device_data.get("statusInfo")
-        if status_info:
-            return status_info
-        app_status = self.device_data.get("appDeviceStatusInfoEntity")
-        if isinstance(app_status, dict):
-            return app_status.get("statusInfo")
-        return None
+        versions = [item for item in firmware_list if isinstance(item, dict)]
+        for item in versions:
+            if item.get("type") == "3":
+                return item.get("version")
+        return versions[0].get("version") if versions else None
 
     def _get_output_data(self) -> dict:
         """Return parsed output data from status info."""

@@ -91,8 +91,47 @@
       },
       "waterFlow": {
         "name": "Domestic hot water flow",
+        "group": "water",
         "unit": "L/min",
         "icon": "mdi:water"
+      }
+    },
+    "ewh_sensor": {
+      "realTemp": {
+        "name": "Current water temperature",
+        "group": "temperature",
+        "unit": "°C",
+        "icon": "mdi:thermometer"
+      },
+      "heatingTemp": {
+        "name": "Target temperature",
+        "group": "temperature",
+        "unit": "°C",
+        "icon": "mdi:thermometer"
+      },
+      "heatStatus": {
+        "name": "Heating status",
+        "group": "mode",
+        "unit": "",
+        "icon": "mdi:fire"
+      },
+      "workModel": {
+        "name": "Work mode",
+        "group": "mode",
+        "unit": "",
+        "icon": "mdi:cog"
+      },
+      "errorCode": {
+        "name": "Error code",
+        "group": "fault",
+        "unit": "",
+        "icon": "mdi:alert"
+      },
+      "protectLevel": {
+        "name": "Protection level",
+        "group": "fault",
+        "unit": "",
+        "icon": "mdi:shield-alert"
       }
     },
     "sensor": {
@@ -397,6 +436,27 @@
       }
     },
     "switch": {
+      "ewh_disinfection": {
+        "name": "Disinfection"
+      },
+      "ewh_mesotherm": {
+        "name": "Medium temperature"
+      },
+      "ewh_instant": {
+        "name": "Instant heating"
+      },
+      "ewh_max": {
+        "name": "Capacity boost"
+      },
+      "ewh_peek_valley": {
+        "name": "Peak and off-peak scheduling"
+      },
+      "ewh_timer_one": {
+        "name": "Timer 1"
+      },
+      "ewh_timer_two": {
+        "name": "Timer 2"
+      },
       "cruise": {
         "name": "Zero Cold Water",
         "icon": "mdi:water-sync"

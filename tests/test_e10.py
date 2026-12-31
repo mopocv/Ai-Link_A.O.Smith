@@ -16,8 +16,11 @@ from homeassistant.exceptions import HomeAssistantError
 FIXTURE = json.loads((Path(__file__).parent / 'fixtures/e10.json').read_text(encoding='utf-8'))
 
 
-def status(**values):
+def status(*, model=None, **values):
     data = copy.deepcopy(FIXTURE)
+    if model is not None:
+        data['productModel'] = model
+        values['deviceModel'] = model
     data['appDeviceStatusInfoEntity']['statusInfo']['events'][0]['outputData'].update(values)
     return data
 
@@ -50,7 +53,7 @@ class E10Tests(unittest.IsolatedAsyncioTestCase):
             info = {container: devices if container == 'devInfoItemInfoList' else [{'deviceList': devices}]}
             api = AOSmithAPI('fake-token', 'fake-user', 'fake-family')
             api._post_json = AsyncMock(return_value={'status': 200, 'info': info})
-            self.assertEqual([d['deviceId'] for d in await api.async_get_devices()], ['gas', 'test-e10'])
+            self.assertEqual([d['deviceId'] for d in await api.async_get_devices()], ['gas', 'test-e10', 'electric'])
 
     async def test_homepage_model_in_json_status_is_discovered(self):
         device = status()
@@ -62,8 +65,7 @@ class E10Tests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(await api.async_get_devices()), 1)
 
     async def test_e10m_model_is_discovered_and_uses_reported_model_for_commands(self):
-        device = status(productModel='LL1GBQ24-E10M')
-        device['appDeviceStatusInfoEntity']['statusInfo']['events'][0]['outputData']['deviceModel'] = 'LL1GBQ24-E10M'
+        device = status(model='LL1GBQ24-E10M')
         api = AOSmithAPI('fake-token', 'fake-user', 'fake-family')
         api._post_json = AsyncMock(return_value={
             'status': 200,
@@ -72,13 +74,27 @@ class E10Tests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([d['productModel'] for d in await api.async_get_devices()], ['LL1GBQ24-E10M'])
 
         c = self.coordinator(device)
-        c.api.async_get_device_status.side_effect = [device, status(productModel='LL1GBQ24-E10M', waterTEMP=44)]
+        c.api.async_get_device_status.side_effect = [device, status(model='LL1GBQ24-E10M', waterTEMP=44)]
         c.api.async_send_command = AsyncMock()
         with patch('custom_components.ailink_aosmith.asyncio.sleep', AsyncMock()):
             await c.async_command('test-e10', 'boiler_water_temperature', {'temperature': 44}, {'waterTEMP': 44})
         c.api.async_send_command.assert_awaited_once_with(
             'test-e10', 'SetTemperature', {'CommandValue': '44', 'CommandType': '0'},
             device_type='LL1GBQ24-E10M', product_type='24')
+        self.assertEqual(c.data['test-e10']['productModel'], 'LL1GBQ24-E10M')
+
+    async def test_fresh_top_level_report_controls_boiler_interlocks(self):
+        for values in ({'livingWaterMode': 1, 'hasAD_Fire': 1}, {'deviceModel': 'OTHER'}):
+            with self.subTest(values=values):
+                c = self.coordinator()
+                detail = status(**values)
+                detail.pop('productModel')
+                detail['statusInfo'] = detail.pop('appDeviceStatusInfoEntity')['statusInfo']
+                c.api.async_get_device_status.return_value = detail
+                with self.assertRaises(HomeAssistantError):
+                    await c.async_command('test-e10', 'boiler_water_temperature',
+                                          {'temperature': 51}, {'waterTEMP': 51})
+                c.api.async_send_command.assert_not_awaited()
 
     async def test_independent_water_and_heating_entities(self):
         c, entities = await self.entities(climate)
@@ -120,6 +136,10 @@ class E10Tests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(values['waterTEMP'], 43)
         self.assertEqual(values['warmTemp'], 35)
         self.assertEqual(values['warmOutTEMP'], 41)
+        flow = next(entity for entity in entities if entity._sensor_key == 'waterFlow')
+        self.assertEqual(flow.name, '生活热水流量')
+        self.assertEqual(flow.native_unit_of_measurement, 'L/min')
+        self.assertEqual(flow.extra_state_attributes['group'], 'water')
         self.assertNotIn('outWaterTemp', values)
         self.assertNotIn('totalGasNum', values)
 
