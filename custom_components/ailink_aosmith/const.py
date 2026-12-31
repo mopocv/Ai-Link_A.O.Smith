@@ -1,5 +1,13 @@
 """Constants for Ai-Link A.O. Smith integration."""
 
+# Keep protocol limits importable without loading Home Assistant.
+from .protocol import (
+    DEVICE_CATEGORY_BOILER as DEVICE_CATEGORY_BOILER,
+    DEVICE_CATEGORY_ELECTRIC_WATER_HEATER as DEVICE_CATEGORY_ELECTRIC_WATER_HEATER,
+    EWH_MAX_TEMP as EWH_MAX_TEMP,
+    EWH_MIN_TEMP as EWH_MIN_TEMP,
+)
+
 # Integration domain/brand
 DOMAIN = "ailink_aosmith"
 BRAND = "Ai-Link A.O. Smith"

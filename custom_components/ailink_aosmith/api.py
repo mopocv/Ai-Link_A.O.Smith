@@ -13,8 +13,13 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional
 
 import aiohttp
 
-from .const import API_BASE_URL, DEVICE_CATEGORY_WATER_HEATER
-from .protocol import is_e10
+from .const import (
+    API_BASE_URL,
+    DEVICE_CATEGORY_BOILER,
+    DEVICE_CATEGORY_ELECTRIC_WATER_HEATER,
+    DEVICE_CATEGORY_WATER_HEATER,
+)
+from .protocol import is_e10, is_ewh
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -80,7 +85,7 @@ class AOSmithAPI:
             raise AOSmithAPIError("Authentication failed") from None
 
     async def async_get_devices(self) -> List[Dict[str, Any]]:
-        """Get supported gas water heaters and E10 boilers."""
+        """Get supported gas water heaters, E10 boilers, and electric water heaters."""
         payload = {
             "encode": self._generate_encode(),
             "homePageVersion": "3",
@@ -114,7 +119,9 @@ class AOSmithAPI:
         return [
             device
             for device in devices
-            if str(device.get("deviceCategory")) == DEVICE_CATEGORY_WATER_HEATER or is_e10(device)
+            if str(device.get("deviceCategory")) == DEVICE_CATEGORY_WATER_HEATER
+            or is_e10(device)
+            or is_ewh(device)
         ]
 
     async def async_get_device_status(self, device_id: str) -> Dict[str, Any]:
@@ -144,6 +151,10 @@ class AOSmithAPI:
         product_type: str = DEVICE_CATEGORY_WATER_HEATER,
     ) -> Dict[str, Any]:
         """Send one control command; writes are deliberately not retried."""
+        if product_type == DEVICE_CATEGORY_ELECTRIC_WATER_HEATER and not (
+            self._family_id and str(self._family_id).strip()
+        ):
+            raise AOSmithAPIError("Electric water heater commands require a family ID")
         if input_data is None:
             input_data = {}
         payload = {
@@ -167,7 +178,7 @@ class AOSmithAPI:
                 ensure_ascii=False,
             ),
         }
-        if product_type == "24":
+        if product_type == DEVICE_CATEGORY_BOILER:
             payload["deviceId"] = device_id
         # A physical command is never replayed automatically: a response can be
         # lost after the cloud has already accepted the write.

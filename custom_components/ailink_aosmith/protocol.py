@@ -1,13 +1,18 @@
-"""Protocols checked against the official GasWater and wallHung UIs."""
+"""Gas heater, boiler and electric water heater protocols."""
 import json
 import math
+import re
 
 DURATION_PRESETS = (1, 5, 10, 15, 30, 60, 99)
+DEVICE_CATEGORY_BOILER = "24"
 BOILER_MODELS = frozenset(("LL1GBQ24-E10", "LL1GBQ24-E10M"))
+DEVICE_CATEGORY_ELECTRIC_WATER_HEATER = "17"
+EWH_MIN_TEMP = 35
+EWH_MAX_TEMP = 85
 
 
-def extract_output_data(device_data: dict) -> dict:
-    """Prefer the detailed status over the older homepage snapshot."""
+def _status_info(device_data: dict) -> dict:
+    """Read the detailed report first, including JSON-encoded reports."""
     nested = device_data.get("appDeviceStatusInfoEntity")
     raw = nested.get("statusInfo") if isinstance(nested, dict) else None
     raw = raw or device_data.get("statusInfo")
@@ -15,14 +20,31 @@ def extract_output_data(device_data: dict) -> dict:
         parsed = json.loads(raw) if isinstance(raw, str) else raw
     except (ValueError, TypeError):
         return {}
-    if not isinstance(parsed, dict):
-        return {}
+    return parsed if isinstance(parsed, dict) else {}
+
+
+def extract_profile(device_data: dict) -> dict:
+    """Use the same report for device metadata and readings."""
+    profile = _status_info(device_data).get("profile")
+    return profile if isinstance(profile, dict) else {}
+
+
+def extract_output_data(device_data: dict) -> dict:
+    """Prefer a post event over other events or a direct outputData field."""
+    parsed = _status_info(device_data)
     events = parsed.get("events", [])
     if isinstance(events, list):
         for event in events:
             if isinstance(event, dict) and event.get("identifier") == "post":
                 output = event.get("outputData")
                 return output if isinstance(output, dict) else {}
+        # Accept the documented EWH events[0] shape even without an identifier.
+        if events and is_ewh(device_data):
+            first = events[0]
+            if isinstance(first, dict) and not first.get("identifier"):
+                output = first.get("outputData")
+                if isinstance(output, dict):
+                    return output
     output = parsed.get("outputData")
     return output if isinstance(output, dict) else {}
 
@@ -76,8 +98,10 @@ def temperature_command(output: dict, value: float) -> tuple[str, dict]:
 def is_e10(device_data: dict) -> bool:
     """Enable the boiler protocol for the verified category 24 models."""
     category = device_data.get("deviceCategory") or device_data.get("productMajorClassCode")
+    if str(category) != DEVICE_CATEGORY_BOILER:
+        return False
     model = device_data.get("productModel") or extract_output_data(device_data).get("deviceModel")
-    return str(category) == "24" and model in BOILER_MODELS
+    return model in BOILER_MODELS
 
 
 def boiler_temperature_limits(output: dict, heating: bool = False) -> tuple[int, int]:
@@ -132,3 +156,87 @@ def boiler_command(device_data: dict, identifier: str, inputs: dict) -> tuple[st
             if in_use is None or flame is None or (in_use and flame):
                 raise ValueError("Cannot raise water temperature above 50 °C while hot water is in use")
     return "SetTemperature", {"CommandValue": str(value), "CommandType": "1" if heating else "0"}, {key: value}
+
+
+def is_ewh(device_data: dict) -> bool:
+    """Enable the electric water heater protocol for category 17."""
+    category = device_data.get("deviceCategory") or device_data.get("productMajorClassCode")
+    return str(category) == DEVICE_CATEGORY_ELECTRIC_WATER_HEATER
+
+
+def ewh_flag(output: dict, key: str) -> bool | None:
+    """Unknown or unsupported electric heater states must not appear as off."""
+    value = numeric(output, key)
+    return value == 1 if value in (0, 1) else None
+
+
+# Cloud input field and corresponding status field. HA switches and command
+# confirmation must refer to the same report (notably PeakValley / peekValley).
+EWH_SWITCHES = {
+    "ewh_disinfection": ("Disinfection", "disinfection"),
+    "ewh_mesotherm": ("Mesotherm", "mesotherm"),
+    "ewh_instant": ("instantHeating", "instantHeating"),
+    "ewh_max": ("Max", "increaseCapacity"),
+    "ewh_peek_valley": ("PeakValley", "peekValley"),
+    "ewh_timer_one": ("TimerOne", "preheatStatus1"),
+    "ewh_timer_two": ("TimerTwo", "preheatStatus2"),
+}
+_EWH_SCHEDULES = {
+    "ewh_peek_valley": ("pvStartTime", "pvEndTime"),
+    "ewh_timer_one": ("timerOneStartTime", "timerOneEndTime"),
+    "ewh_timer_two": ("timerTwoStartTime", "timerTwoEndTime"),
+}
+_EWH_TIME = re.compile(r"(?:[01]?[0-9]|2[0-3]):[0-5][0-9]")
+
+
+def _ewh_schedule(output: dict, identifier: str, value: int) -> dict:
+    """Toggle an existing time window without inventing start or end times."""
+    start_key, end_key = _EWH_SCHEDULES[identifier]
+    if start_key not in output or end_key not in output:
+        raise ValueError("Schedule times are unavailable")
+    start, end = output[start_key], output[end_key]
+    if value == 0 and start in (None, "") and end in (None, ""):
+        # Preserve the existing off representation for an unset schedule.
+        start = end = "0:00"
+    if not all(isinstance(t, str) and _EWH_TIME.fullmatch(t) for t in (start, end)):
+        raise ValueError("Schedule times are unavailable or invalid")
+    return {"OnOff": str(value), "OpenTime": start, "CloseTime": end}
+
+
+def ewh_command(device_data: dict, identifier: str, inputs: dict) -> tuple[str, dict, dict]:
+    """Translate EWH actions using fresh status into SetElectricWaterHeater."""
+    if not is_ewh(device_data) or str(device_data.get("devState")) != "1":
+        raise ValueError("EWH is unavailable")
+    if identifier == "ewh_power":
+        value = validate_integer(inputs["value"], 0, 1)
+        return "SetElectricWaterHeater", {"powerStatus": str(value)}, {"powerStatus": value}
+    if identifier == "ewh_temperature":
+        value = validate_integer(inputs["temperature"], EWH_MIN_TEMP, EWH_MAX_TEMP)
+        output = extract_output_data(device_data)
+        # The official app locks the setpoint in the high-demand work mode and
+        # while a disinfection cycle runs; the device ignores other writes.
+        if numeric(output, "workModel") == 4:
+            raise ValueError("Temperature cannot be changed in the current work mode")
+        if ewh_flag(output, "disinfection"):
+            raise ValueError("Temperature cannot be changed while disinfection is active")
+        return "SetElectricWaterHeater", {"Temperature": str(value)}, {"heatingTemp": value}
+    if identifier not in EWH_SWITCHES:
+        raise ValueError("Unsupported EWH command")
+
+    field, reported = EWH_SWITCHES[identifier]
+    value = validate_integer(inputs["value"], 0, 1)
+    payload: str | dict = str(value)
+    output = extract_output_data(device_data)
+    if identifier == "ewh_mesotherm":
+        temperature = numeric(output, "mesothermTemp")
+        if temperature is None:
+            raise ValueError("Mesotherm temperature is unavailable")
+        # The independent mesotherm setpoint must survive a switch toggle.
+        setpoint = int(temperature) if temperature.is_integer() else temperature
+        payload = {"OnOff": str(value), "Temperature": str(setpoint)}
+    elif identifier == "ewh_max" and value == 0:
+        if numeric(output, "workModel") not in (0, 1, 2, 3):
+            raise ValueError("Increase capacity cannot be turned off in the current work mode")
+    elif identifier in _EWH_SCHEDULES:
+        payload = _ewh_schedule(output, identifier, value)
+    return "SetElectricWaterHeater", {field: payload}, {reported: value}

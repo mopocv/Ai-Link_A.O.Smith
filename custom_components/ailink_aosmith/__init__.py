@@ -9,15 +9,25 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.exceptions import ConfigEntryNotReady, HomeAssistantError
 
-from .protocol import extract_output_data, temperature_command, numeric, is_e10, boiler_command
-
 from .const import (
     CONF_UPDATE_INTERVAL,
     DEFAULT_UPDATE_INTERVAL,
+    DEVICE_CATEGORY_BOILER,
+    DEVICE_CATEGORY_ELECTRIC_WATER_HEATER,
     DOMAIN,
     PLATFORMS,
 )
 from .api import AOSmithAPI, AOSmithAPIError, AOSmithAuthError
+from .protocol import (
+    boiler_command,
+    ewh_command,
+    extract_output_data,
+    extract_profile,
+    is_e10,
+    is_ewh,
+    numeric,
+    temperature_command,
+)
 from .translations import async_load_translation, get_language
 
 _LOGGER = logging.getLogger(__name__)
@@ -25,6 +35,45 @@ TOKEN_RENEW_AHEAD_SECONDS = 12 * 60
 TOKEN_RENEW_GAP_SECONDS = 3 * 60
 TOKEN_EXPIRED_RENEW_GAP_SECONDS = 30 * 60
 TOKEN_FAILURE_RENEW_GAP_SECONDS = 5 * 60
+
+
+def _merge_device_status(device_id, device: dict, status: dict, *, allow_homepage=False) -> dict:
+    """Keep discovery metadata, but never mix reports from different reads."""
+    reported_ids = [status.get("deviceId")]
+    categories = {
+        str(record[key])
+        for record in (device, status)
+        for key in ("deviceCategory", "productMajorClassCode")
+        if record.get(key) not in (None, "")
+    }
+    if is_ewh(device) or is_ewh(status):
+        profile = extract_profile(status)
+        reported_ids.append(profile.get("deviceId"))
+        if profile.get("productType") not in (None, ""):
+            categories.add(str(profile["productType"]))
+    if len(categories) > 1 or any(
+        str(value) != str(device_id) for value in reported_ids if value not in (None, "")
+    ):
+        raise AOSmithAPIError("Device status does not match the requested device")
+
+    # Only polling may use the current homepage when detail has no report.
+    # A command must always use the detail fetched for that specific read.
+    merged = device.copy()
+    nested = status.get("appDeviceStatusInfoEntity")
+    has_report = "statusInfo" in status or (isinstance(nested, dict) and "statusInfo" in nested)
+    if not allow_homepage or has_report:
+        merged.pop("statusInfo", None)
+        merged.pop("appDeviceStatusInfoEntity", None)
+    else:
+        # The detail read carried no report; keep the homepage report intact
+        # instead of letting an empty detail container overwrite it.
+        status = {
+            key: value for key, value in status.items()
+            if key not in ("statusInfo", "appDeviceStatusInfoEntity")
+        }
+    merged.update(status)
+    merged["_status_available"] = True
+    return merged
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
@@ -135,37 +184,55 @@ class AOSmithDataUpdateCoordinator(DataUpdateCoordinator):
                 status = await self._async_get_recoverable_status(device_id)
                 if not status or str(status.get("devState", "1")) == "0":
                     raise HomeAssistantError("Device status is unavailable")
-                output = extract_output_data(status)
+                device_data = _merge_device_status(device_id, self.data.get(device_id, {}), status)
+                output = extract_output_data(device_data)
                 if not output:
                     raise HomeAssistantError("Device status is unavailable")
-                device_data = {**self.data.get(device_id, {}), **status}
-                boiler = is_e10(device_data)
-                if boiler:
-                    try:
-                        identifier, inputs, expected = boiler_command(device_data, identifier, inputs)
-                    except (ValueError, KeyError, TypeError) as err:
-                        raise HomeAssistantError(str(err)) from None
-                elif identifier.startswith("boiler_"):
-                    raise HomeAssistantError("E10 device identity is unavailable")
-                elif identifier == "temperature":
-                    value = inputs["temperature"]
-                    identifier, inputs = temperature_command(output, value)
                 model = status.get("productModel") or output.get("deviceModel")
+                if not model and is_ewh(device_data):
+                    profile = extract_profile(device_data)
+                    model = profile.get("deviceType") or profile.get("deviceModel")
                 if not model:
                     raise HomeAssistantError("Device model is unavailable")
-                if boiler:
-                    await self.api.async_send_command(device_id, identifier, inputs, device_type=model, product_type="24")
-                else:
-                    await self.api.async_send_command(device_id, identifier, inputs, device_type=model)
+
+                # Select and validate the protocol against the model being sent.
+                device_data["productModel"] = model
+                options = {"device_type": model}
+                try:
+                    if is_e10(device_data):
+                        identifier, inputs, expected = boiler_command(device_data, identifier, inputs)
+                        options["product_type"] = DEVICE_CATEGORY_BOILER
+                    elif is_ewh(device_data):
+                        identifier, inputs, expected = ewh_command(device_data, identifier, inputs)
+                        options["product_type"] = DEVICE_CATEGORY_ELECTRIC_WATER_HEATER
+                    elif identifier.startswith("boiler_"):
+                        raise HomeAssistantError("E10 device identity is unavailable")
+                    elif identifier.startswith("ewh_") or identifier == "SetElectricWaterHeater":
+                        raise HomeAssistantError("EWH device identity is unavailable")
+                    elif identifier == "temperature":
+                        identifier, inputs = temperature_command(output, inputs["temperature"])
+                except (ValueError, KeyError, TypeError) as err:
+                    raise HomeAssistantError(str(err)) from None
+                await self.api.async_send_command(device_id, identifier, inputs, **options)
                 for delay in (1, 2, 3, 4):
                     await asyncio.sleep(delay)
                     status = await self.api.async_get_device_status(device_id)
                     if not status:
                         continue
-                    output = extract_output_data(status)
+                    # Confirm against the freshest stored record so a concurrent
+                    # poll (e.g. an offline mark) is never regressed by this read.
+                    latest = self.data.get(device_id) or device_data
+                    try:
+                        report = _merge_device_status(device_id, latest, status)
+                    except AOSmithAPIError:
+                        # Skip a confirm read for another record; never re-send.
+                        continue
+                    output = extract_output_data(report)
                     updated = dict(self.data)
-                    updated[device_id] = {**updated.get(device_id, {}), **status, "_status_available": True}
+                    updated[device_id] = report
                     self.async_set_updated_data(updated)
+                    if str(report.get("devState", "1")) != "1" or not output:
+                        continue
                     if all(numeric(output, key) == float(value) for key, value in expected.items()):
                         return
                 raise HomeAssistantError("Command sent, but the device did not confirm the requested state")
@@ -199,11 +266,7 @@ class AOSmithDataUpdateCoordinator(DataUpdateCoordinator):
                     )
                     if not status:
                         raise AOSmithAPIError("Device status unavailable")
-                    data[device_id] = {
-                        **device,
-                        **status,
-                        "_status_available": True,
-                    }
+                    data[device_id] = _merge_device_status(device_id, device, status, allow_homepage=True)
                 except AOSmithAuthError:
                     raise
                 except (AOSmithAPIError, asyncio.TimeoutError):
