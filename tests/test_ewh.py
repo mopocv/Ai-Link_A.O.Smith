@@ -256,8 +256,10 @@ class EWHTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             heater.supported_features,
             water_heater.WaterHeaterEntityFeature.ON_OFF
-            | water_heater.WaterHeaterEntityFeature.TARGET_TEMPERATURE,
+            | water_heater.WaterHeaterEntityFeature.TARGET_TEMPERATURE
+            | water_heater.WaterHeaterEntityFeature.OPERATION_MODE,
         )
+        self.assertEqual(heater.operation_list, ["off", "electric"])
         attrs = heater.extra_state_attributes
         for key in (
             "realTemp",
@@ -289,6 +291,12 @@ class EWHTests(unittest.IsolatedAsyncioTestCase):
         c.async_command.assert_awaited_with("test-ewh", "ewh_power", {"value": 0}, {"powerStatus": 0})
         await entities[0].async_turn_on()
         c.async_command.assert_awaited_with("test-ewh", "ewh_power", {"value": 1}, {"powerStatus": 1})
+        await entities[0].async_set_operation_mode("electric")
+        c.async_command.assert_awaited_with("test-ewh", "ewh_power", {"value": 1}, {"powerStatus": 1})
+        await entities[0].async_set_operation_mode("off")
+        c.async_command.assert_awaited_with("test-ewh", "ewh_power", {"value": 0}, {"powerStatus": 0})
+        with self.assertRaises(ValueError):
+            await entities[0].async_set_operation_mode("gas")
 
     async def test_unknown_fields_recover_without_reloading_platforms(self):
         data = status(powerStatus=2, instantHeating="2", heatingTemp="--")

@@ -170,8 +170,11 @@ class AOSmithElectricWaterHeater(AOSmithEntity, WaterHeaterEntity):
     """Category 17 electric water heater: power, target temperature, and reported extras."""
     _attr_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_supported_features = (
-        WaterHeaterEntityFeature.ON_OFF | WaterHeaterEntityFeature.TARGET_TEMPERATURE
+        WaterHeaterEntityFeature.ON_OFF
+        | WaterHeaterEntityFeature.TARGET_TEMPERATURE
+        | WaterHeaterEntityFeature.OPERATION_MODE
     )
+    _attr_operation_list = [STATE_OFF, STATE_ELECTRIC]
     _attr_precision = 1
 
     def __init__(self, coordinator, device_id):
@@ -219,6 +222,14 @@ class AOSmithElectricWaterHeater(AOSmithEntity, WaterHeaterEntity):
         await self.coordinator.async_command(
             self.device_id, "ewh_power", {"value": 0}, {"powerStatus": 0}
         )
+
+    async def async_set_operation_mode(self, operation_mode):
+        if operation_mode == STATE_ELECTRIC:
+            await self.async_turn_on()
+        elif operation_mode == STATE_OFF:
+            await self.async_turn_off()
+        else:
+            raise ValueError(f"Unsupported operation mode: {operation_mode}")
 
     @property
     def extra_state_attributes(self):
