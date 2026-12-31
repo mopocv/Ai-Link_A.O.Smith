@@ -176,6 +176,8 @@ class EWHTests(unittest.IsolatedAsyncioTestCase):
             (status(), "ewh_temperature", {"temperature": 34}),
             (status(), "ewh_temperature", {"temperature": 86}),
             (status(), "ewh_temperature", {"temperature": 55.5}),
+            (status(workModel="4"), "ewh_temperature", {"temperature": 55}),
+            (status(disinfection="1"), "ewh_temperature", {"temperature": 55}),
             (status(mesothermTemp=None), "ewh_mesotherm", {"value": 1}),
             (status(workModel="4"), "ewh_max", {"value": 0}),
             ({**status(), "devState": 0}, "ewh_power", {"value": 1}),

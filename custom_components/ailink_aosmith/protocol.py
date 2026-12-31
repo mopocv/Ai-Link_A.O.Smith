@@ -212,6 +212,13 @@ def ewh_command(device_data: dict, identifier: str, inputs: dict) -> tuple[str, 
         return "SetElectricWaterHeater", {"powerStatus": str(value)}, {"powerStatus": value}
     if identifier == "ewh_temperature":
         value = validate_integer(inputs["temperature"], EWH_MIN_TEMP, EWH_MAX_TEMP)
+        output = extract_output_data(device_data)
+        # The official app locks the setpoint in the high-demand work mode and
+        # while a disinfection cycle runs; the device ignores other writes.
+        if numeric(output, "workModel") == 4:
+            raise ValueError("Temperature cannot be changed in the current work mode")
+        if ewh_flag(output, "disinfection"):
+            raise ValueError("Temperature cannot be changed while disinfection is active")
         return "SetElectricWaterHeater", {"Temperature": str(value)}, {"heatingTemp": value}
     if identifier not in EWH_SWITCHES:
         raise ValueError("Unsupported EWH command")
